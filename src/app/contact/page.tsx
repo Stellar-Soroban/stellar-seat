@@ -46,12 +46,12 @@ export default function Component() {
           </h2>
           <p className="mx-auto max-w-[700px] text-muted-foreground md:text-xl/relaxed lg:text-base/relaxed xl:text-xl/relaxed">
             Have a question or need help? Fill out the form below and
-            we&quote;ll get back to you as soon as possible.
+            we&apos;ll get back to you as soon as possible.
           </p>
         </div>
         <Card className="mx-auto w-full max-w-md">
           <CardContent className="my-4">
-            <form className="grid gap-4">
+            <form className="grid gap-4" onSubmit={handleSubmit(onSubmit)}>
               <div className="grid grid-cols-2 gap-4">
                 <div className="space-y-2">
                   <Label htmlFor="name">Name</Label>
@@ -89,9 +89,8 @@ export default function Component() {
                 />
               </div>
               <Button
-                disabled={sendForm.isPaused}
-                type="button"
-                onClick={handleSubmit(onSubmit)}
+                disabled={sendForm.isPending}
+                type="submit"
                 className="border-lack h-8 w-full border-[1px] bg-black text-white hover:bg-white hover:text-black"
               >
                 {sendForm.isPending ? (
