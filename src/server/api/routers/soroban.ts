@@ -394,6 +394,30 @@ export const sorobanRouter = createTRPCRouter({
       }),
     )
     .mutation(async ({ input, ctx }) => {
+      if (!(input.highestBid > 0)) {
+        throw new TRPCError({
+          code: "BAD_REQUEST",
+          message: "The bid must be positive",
+        });
+      }
+
+      const auction = await ctx.db.assetAuction.findUnique({
+        where: { id: Number(input.auctionId) },
+        select: { highestBid: true },
+      });
+      if (!auction) {
+        throw new TRPCError({
+          code: "NOT_FOUND",
+          message: "Auction not found",
+        });
+      }
+      if (input.highestBid <= Number(auction.highestBid ?? 0)) {
+        throw new TRPCError({
+          code: "BAD_REQUEST",
+          message: "The bid must be greater than the current highest bid",
+        });
+      }
+
       try {
         await ctx.db.bid.create({
           data: {
