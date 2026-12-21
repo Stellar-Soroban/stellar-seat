@@ -66,9 +66,6 @@ export default function Component() {
                 })
               )}
             </div>
-            <div className="text-sm text-muted-foreground">
-              +0% from last month
-            </div>
           </CardContent>
         </Card>
         <Card>
@@ -89,9 +86,6 @@ export default function Component() {
                 "-"
               )}
             </div>
-            <div className="text-sm text-muted-foreground">
-              +0% from last month
-            </div>
           </CardContent>
         </Card>
         <Card>
@@ -99,10 +93,7 @@ export default function Component() {
             <CardTitle>Occupation Rate</CardTitle>
           </CardHeader>
           <CardContent>
-            <div className="text-4xl font-bold">0%</div>
-            <div className="text-sm text-muted-foreground">
-              +0% from last month
-            </div>
+            <div className="text-4xl font-bold">-</div>
           </CardContent>
         </Card>
       </div>
@@ -116,8 +107,6 @@ export default function Component() {
               <TableRow>
                 <TableHead>Event</TableHead>
                 <TableHead>Date</TableHead>
-                <TableHead>Earnings</TableHead>
-                <TableHead>Occupation Rate</TableHead>
               </TableRow>
             </TableHeader>
             <TableBody>
@@ -133,8 +122,6 @@ export default function Component() {
                   <TableCell>
                     {dayjs(event.date).format("MMMM D, YYYY")}
                   </TableCell>
-                  <TableCell>$5,678</TableCell>
-                  <TableCell>81%</TableCell>
                 </TableRow>
               ))}
             </TableBody>
