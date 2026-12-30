@@ -22,7 +22,7 @@ pub struct Auction {
     end_time: u64,
     quantity: i128,
     event_start_time: u64,
-    bids: Map<Address, i128>, // All bids placed in the auction
+    bids: Map<Address, i128>, // Latest bid per bidder. Only `highest_bid` is still in escrow.
 }
 
 #[derive(Clone)]
@@ -125,9 +125,9 @@ impl TicketAuctionContract {
         let xlm_amount = bid_amount * 100000;
         native_asset.transfer(&bidder, &contract, &xlm_amount);
 
-        // Refund the previous highest bidder
+        // Refund the previous highest bid, also when the same bidder raises it
         let previous_bid = auction.highest_bid * 100000;
-        if previous_bid > 0 && auction.highest_bidder != bidder {
+        if previous_bid > 0 {
             native_asset.transfer(&contract, &auction.highest_bidder, &previous_bid);
         }
 
@@ -142,11 +142,13 @@ impl TicketAuctionContract {
         owner.require_auth();
         let key = DataKey::Auction(auction_id.clone());
         let auction: Auction = env.storage().persistent().get(&key).unwrap();
-        let auction_constraint: AuctionConstraint = env
-            .storage()
-            .persistent()
-            .get(&ConstraintDataKey::AuctionConstraint(auction_id))
-            .unwrap();
+        let constraint_key = ConstraintDataKey::AuctionConstraint(auction_id);
+        let auction_constraint: AuctionConstraint =
+            env.storage().persistent().get(&constraint_key).unwrap();
+
+        // A settled auction cannot be closed or cancelled again
+        env.storage().persistent().remove(&key);
+        env.storage().persistent().remove(&constraint_key);
 
         // Transfer the tickets from the contract address to the highest bidder
         let asset = token::Client::new(&env, &auction.asset_address);
@@ -173,8 +175,17 @@ impl TicketAuctionContract {
 
     pub fn cancel_auction(env: Env, auction_id: Symbol, owner: Address) {
         owner.require_auth();
-        let key = DataKey::Auction(auction_id);
+        let key = DataKey::Auction(auction_id.clone());
         let auction: Auction = env.storage().persistent().get(&key).unwrap();
+        if owner != auction.owner {
+            panic!("Only the auction owner can cancel the auction");
+        }
+
+        // A cancelled auction cannot be closed or cancelled again
+        env.storage().persistent().remove(&key);
+        env.storage()
+            .persistent()
+            .remove(&ConstraintDataKey::AuctionConstraint(auction_id));
 
         // Transfer the tickets from the contract address back to the owner
         let asset = token::Client::new(&env, &auction.asset_address);
@@ -182,11 +193,14 @@ impl TicketAuctionContract {
         let asset_quantity = auction.quantity * 10000000;
         asset.transfer(&contract, &auction.owner, &asset_quantity);
 
-        // Refund the highest bid, if there is one
-        let xlm_quantity = auction.highest_bid * 10000000;
+        // Refund the highest bid, if there is one, at the scale used in `place_bid`
+        let xlm_quantity = auction.highest_bid * 100000;
         if xlm_quantity > 0 {
             let native = token::Client::new(&env, &auction.native_address);
             native.transfer(&contract, &auction.highest_bidder, &xlm_quantity);
         }
     }
 }
+
+#[cfg(test)]
+mod test;
