@@ -1,6 +1,8 @@
-const { exec } = require("child_process");
+const { execFile } = require("child_process");
+const { promisify } = require("util");
 const { PrismaClient } = require("@prisma/client");
 
+const execFileAsync = promisify(execFile);
 const prisma = new PrismaClient();
 
 const issuerSecretKey = process.env.ISSUER_PRIVATE_KEY;
@@ -44,6 +46,30 @@ function createUniqueAssetCode(
   return code;
 }
 
+// The CLI can echo its source account in an error, so never print it as is.
+function redactSecret(text) {
+  return issuerSecretKey
+    ? String(text).replaceAll(issuerSecretKey, "[redacted]")
+    : String(text);
+}
+
+/**
+ * Runs the Stellar CLI without a shell and returns the contract address it
+ * prints. The CLI reads the source account from STELLAR_ACCOUNT, which keeps
+ * the secret key out of the command line. Only the exit code decides success:
+ * the CLI also writes progress messages to stderr.
+ */
+async function runStellar(args) {
+  const { stdout } = await execFileAsync("stellar", args, {
+    env: { ...process.env, STELLAR_ACCOUNT: issuerSecretKey },
+  });
+  const address = stdout.trim();
+  if (!address) {
+    throw new Error(`stellar ${args.join(" ")} printed no contract address`);
+  }
+  return address;
+}
+
 async function deployAssetContract(
   eventSequence, // : number,
   ticketSequence, //: number,
@@ -53,73 +79,55 @@ async function deployAssetContract(
     ticketSequence,
     "medium",
   );
+  const options = [
+    "--network",
+    "testnet",
+    "--asset",
+    `${assetCode}:${issuerPublicKey}`,
+  ];
 
-  const deploy_command = `stellar contract asset deploy --source ${issuerSecretKey} --network testnet --asset ${assetCode}:${issuerPublicKey};`;
-  const fetch_command = `stellar contract id asset --source ${issuerSecretKey} --network testnet --asset ${assetCode}:${issuerPublicKey};`;
-
-  return new Promise((resolve, reject) => {
-    exec(deploy_command, (error, stdout, stderr) => {
-      if (error) {
-        // console.info(`Error deploying contract for ${assetCode}:`, error);
-        console.log(`Attempting to fetch existing SAC`);
-        exec(fetch_command, (error, stdout, stderr) => {
-          if (error) {
-            console.error(`Error fetching contract for ${assetCode}:`, error);
-            reject(error);
-          } else if (stderr) {
-            console.error(`Stderr output for ${assetCode}:`, stderr);
-            reject(stderr);
-          } else {
-            const address = stdout.trim();
-            console.log(`Fetched ${assetCode}, Address: ${address}`);
-            resolve({ code: assetCode, issuer: issuerPublicKey, address });
-          }
-        });
-      } else if (stderr) {
-        console.error(`Stderr output for ${assetCode}:`, stderr);
-        reject(stderr);
-      } else {
-        const address = stdout.trim();
-        console.log(`Deployed ${assetCode}, Address: ${address}`);
-        resolve({ code: assetCode, issuer: issuerPublicKey, address });
-      }
-    });
-  });
+  let address;
+  try {
+    address = await runStellar(["contract", "asset", "deploy", ...options]);
+    console.log(`Deployed ${assetCode}, Address: ${address}`);
+  } catch (error) {
+    // `contract id asset` computes the address without checking that the
+    // contract exists, so only use it when the deploy says that it does.
+    if (!/ExistingValue|already exists/.test(error.stderr)) throw error;
+    console.log(`Attempting to fetch existing SAC`);
+    address = await runStellar(["contract", "id", "asset", ...options]);
+    console.log(`Fetched ${assetCode}, Address: ${address}`);
+  }
+  return { code: assetCode, issuer: issuerPublicKey, address };
 }
 
 async function main() {
-  try {
-    for (let eventSequence = 0; eventSequence <= 100; eventSequence++) {
-      for (let ticketSequence = 0; ticketSequence <= 5; ticketSequence++) {
-        console.log(
-          `Deploying Asset Contract for Event: ${eventSequence}, Ticket: ${ticketSequence}`,
-        );
-        const { code, issuer, address } = await deployAssetContract(
-          eventSequence,
-          ticketSequence,
-        );
-        if (code && issuer && address) {
-          await prisma.stellaAssetContract.upsert({
-            where: { code, issuer, address },
-            create: { code, issuer, address },
-            update: { code, issuer, address },
-          });
-        } else {
-          console.error(
-            "Error: Asset contract not deployed and stored successfully.",
-            { code, issuer, address },
-          );
-        }
-      }
-    }
-    console.log("All asset contracts deployed and stored successfully.");
-  } catch (error) {
-    console.error("An error occurred:", error);
-  } finally {
-    // await prisma.$disconnect();
+  if (!issuerSecretKey || !issuerPublicKey) {
+    throw new Error("ISSUER_PRIVATE_KEY and ISSUER_PUBLIC_KEY must be set");
   }
+
+  for (let eventSequence = 0; eventSequence <= 100; eventSequence++) {
+    for (let ticketSequence = 0; ticketSequence <= 5; ticketSequence++) {
+      console.log(
+        `Deploying Asset Contract for Event: ${eventSequence}, Ticket: ${ticketSequence}`,
+      );
+      const { code, issuer, address } = await deployAssetContract(
+        eventSequence,
+        ticketSequence,
+      );
+      await prisma.stellaAssetContract.upsert({
+        where: { address },
+        create: { code, issuer, address },
+        update: { code, issuer },
+      });
+    }
+  }
+  console.log("All asset contracts deployed and stored successfully.");
 }
 
 main()
-  .then(() => console.log("done"))
-  .catch(console.error);
+  .catch((error) => {
+    console.error("An error occurred:", redactSecret(error.stack ?? error));
+    process.exitCode = 1;
+  })
+  .finally(() => prisma.$disconnect());
